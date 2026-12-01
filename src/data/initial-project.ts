@@ -1,0 +1,123 @@
+import type { ProjectSnapshot } from "@/types/studio";
+
+export const INITIAL_PROJECT: ProjectSnapshot = {
+  projectTitle: "《肥肥的日常》EP03 · 萌宠短剧",
+  aspectRatio: "9:16",
+  creditBudget: 40,
+  characters: [
+    {
+      id: "char-feifei",
+      name: "肥肥",
+      roleTag: "主角萌宠",
+      appearancePrompt:
+        "圆滚滚高颜值萌宠主角“肥肥”，毛发蓬松柔顺，自然居家暖色调，电影级浅景深，竖屏 9:16 高清质感",
+      accentColor: "#f59e0b",
+      emoji: "🐱",
+    },
+    {
+      id: "char-partner",
+      name: "团子",
+      roleTag: "呆萌搭档",
+      appearancePrompt:
+        "蓝眼睛海双布偶猫，蓬松长毛，表情呆萌认真，柔和景深电影感",
+      accentColor: "#38bdf8",
+      emoji: "🐾",
+    },
+  ],
+  shots: [
+    {
+      id: "shot-1",
+      title: "开场黄金 3 秒 · 肥肥登场",
+      durationSec: 3.2,
+      shotSize: "近景",
+      cameraMove: "缓推",
+      dialogue: "（旁白）肥肥 EP03 开场：今天的黄金 3 秒抓眼球画面！",
+      visualPrompt:
+        "肥肥正脸特写切入，自然柔光打亮毛发细节，竖屏构图聚焦表情反差",
+      characterIds: ["char-feifei"],
+      taskStatus: "succeeded",
+      versions: [
+        {
+          versionId: "v-1-real",
+          label: "v1 · 肥肥EP03实拍片段",
+          promptUsed: "真实成片片段 0.0s – 3.2s（1080P 竖屏）",
+          model: "google_flow",
+          creditsCost: 5,
+          palette: ["#1e1b4b", "#92400e", "#fbbf24"],
+          seed: 101,
+          createdAt: 1733011200000,
+          mediaUrl: "/demo-media/feifei-ep03.mp4",
+          mediaType: "video",
+          clipStartSec: 0,
+        },
+      ],
+      activeVersionId: "v-1-real",
+    },
+    {
+      id: "shot-2",
+      title: "中段动作 · 情绪推进",
+      durationSec: 3.2,
+      shotSize: "中景",
+      cameraMove: "跟拍",
+      dialogue: "肥肥：先别急，重头戏还在后头呢！",
+      visualPrompt:
+        "中景跟拍动作衔接，保持肥肥外貌与环境光线一致性，突出趣味互动",
+      characterIds: ["char-feifei"],
+      taskStatus: "succeeded",
+      versions: [
+        {
+          versionId: "v-2-real",
+          label: "v1 · 肥肥EP03中段实片",
+          promptUsed: "真实成片片段 3.2s – 6.4s（1080P 竖屏）",
+          model: "google_flow",
+          creditsCost: 5,
+          palette: ["#27170e", "#c2410c", "#fde047"],
+          seed: 204,
+          createdAt: 1733011260000,
+          mediaUrl: "/demo-media/feifei-ep03.mp4",
+          mediaType: "video",
+          clipStartSec: 3.2,
+        },
+        {
+          versionId: "v-2-alt",
+          label: "v2 · 备用风格预览",
+          promptUsed: "备用调色与慢动作候选版本（可与 v1 一键 A/B 切换）",
+          model: "omni_1_2_flash",
+          creditsCost: 4,
+          palette: ["#31102f", "#be123c", "#fb923c"],
+          seed: 209,
+          createdAt: 1733011320000,
+        },
+      ],
+      activeVersionId: "v-2-real",
+    },
+    {
+      id: "shot-3",
+      title: "爆梗收尾 · 定格互动",
+      durationSec: 3.3,
+      shotSize: "特写",
+      cameraMove: "拉远",
+      dialogue: "肥肥：点赞关注不迷路，下集更精彩！",
+      visualPrompt:
+        "结尾反转落点与可爱表情定格，底部预留字幕与评论互动安全区",
+      characterIds: ["char-feifei", "char-partner"],
+      taskStatus: "succeeded",
+      versions: [
+        {
+          versionId: "v-3-real",
+          label: "v1 · 肥肥EP03结尾实片",
+          promptUsed: "真实成片片段 6.4s – 9.7s（1080P 竖屏）",
+          model: "google_flow",
+          creditsCost: 5,
+          palette: ["#0f172a", "#0284c7", "#38bdf8"],
+          seed: 307,
+          createdAt: 1733011380000,
+          mediaUrl: "/demo-media/feifei-ep03.mp4",
+          mediaType: "video",
+          clipStartSec: 6.4,
+        },
+      ],
+      activeVersionId: "v-3-real",
+    },
+  ],
+};

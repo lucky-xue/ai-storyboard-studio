@@ -8,11 +8,11 @@
 
 ```mermaid
 flowchart LR
-  A["左侧：AI 导演流式面板<br/>useRuntimeStore"] -- "SSE (fetch + ReadableStream)" --> B["Next.js BFF Route<br/>/api/storyboard/stream"]
-  A -- "shot 事件增量写入" --> C["中间：预演舞台 + 拖拽画布<br/>useProjectStore + dnd-kit"]
-  D["左侧：角色一致性锚点库"] -- "自动注入外貌约束" --> E["右侧：属性检查器 & 单镜头重生"]
-  E -- "预算守卫 + 状态机" --> F["Next.js BFF Route<br/>/api/assets/generate"]
-  C -- "时长比例同步" --> G["底部：时间轴轨道<br/>rAF + useRuntimeStore"]
+  A["左侧：AI 导演流式面板 (useRuntimeStore)"] -->|SSE 流式请求| B["Next.js BFF (/api/storyboard/stream)"]
+  A -->|shot 事件增量写入| C["中间：预演舞台与拖拽画布 (useProjectStore)"]
+  D["左侧：角色一致性锚点库"] -->|自动注入外貌约束| E["右侧：属性检查器与单镜头重生"]
+  E -->|预算守卫与状态机| F["Next.js BFF (/api/assets/generate)"]
+  C -->|时长比例同步| G["底部：时间轴轨道 (rAF + useRuntimeStore)"]
 ```
 
 1. **Zustand Multi-Store 状态隔离**：将低频核心文档态（`useProjectStore`：分镜列表、角色锚点、Undo/Redo 历史栈）与高频运行时态（`useRuntimeStore`：SSE 流式缓冲、60fps 时间轴 `playheadSec`、竞态版本号 `generationId`）解耦，避免流式输出或时间轴播放引起整页重渲染。

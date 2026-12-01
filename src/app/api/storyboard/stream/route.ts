@@ -1,4 +1,6 @@
 import type {
+  CameraMove,
+  ShotSize,
   SSEEvent,
   StoryboardShot,
   StreamGenerationPayload,
@@ -79,6 +81,175 @@ function buildMockShots(
   ];
 }
 
+const VALID_SHOT_SIZES = new Set<ShotSize>(["特写", "近景", "中景", "全景", "远景"]);
+const VALID_CAMERA_MOVES = new Set<CameraMove>(["固定", "缓推", "拉远", "跟拍", "摇镜", "环绕"]);
+
+/**
+ * 从真实大模型返回的 Markdown 文本中提取 ```json ... ``` 里的分镜数组
+ */
+function extractShotsFromMarkdown(
+  fullMarkdown: string,
+  payload: StreamGenerationPayload
+): Array<
+  Omit<
+    StoryboardShot,
+    "taskStatus" | "versions" | "activeVersionId" | "errorMessage"
+  >
+> {
+  const match = /```json\s*([\s\S]*?)```/i.exec(fullMarkdown);
+  if (!match?.[1]) return [];
+  try {
+    const parsed = JSON.parse(match[1]) as { shots?: Array<Record<string, unknown>> };
+    if (!Array.isArray(parsed.shots)) return [];
+    const defaultCharId = payload.characters[0]?.id;
+    return parsed.shots.slice(0, 6).map((item, idx) => {
+      const rawSize = String(item.shotSize ?? "中景") as ShotSize;
+      const rawMove = String(item.cameraMove ?? "缓推") as CameraMove;
+      return {
+        id: `shot-live-${Date.now()}-${idx + 1}`,
+        title: String(item.title ?? `镜头 ${payload.existingShotCount + idx + 1}`),
+        durationSec: Math.max(1, Math.min(15, Number(item.durationSec) || 4)),
+        shotSize: VALID_SHOT_SIZES.has(rawSize) ? rawSize : "中景",
+        cameraMove: VALID_CAMERA_MOVES.has(rawMove) ? rawMove : "缓推",
+        dialogue: String(item.dialogue ?? ""),
+        visualPrompt: String(item.visualPrompt ?? payload.prompt),
+        characterIds: defaultCharId ? [defaultCharId] : [],
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 真实大模型 OpenAI 兼容流式代理（支持 DeepSeek / 通义千问 / OpenAI / OneAPI 等）
+ */
+async function streamFromLiveLLM(
+  controller: ReadableStreamDefaultController<Uint8Array>,
+  payload: StreamGenerationPayload,
+  signal: AbortSignal
+): Promise<void> {
+  const apiKey = process.env.LLM_API_KEY!;
+  const baseUrl = (process.env.LLM_BASE_URL || "https://api.openai.com/v1").replace(
+    /\/+$/,
+    ""
+  );
+  const model = process.env.LLM_MODEL || "gpt-4o-mini";
+
+  const anchorDesc =
+    payload.characters.length > 0
+      ? payload.characters
+          .map((c) => `${c.name}(${c.roleTag}): ${c.appearancePrompt}`)
+          .join("\n")
+      : "无固定角色锚点";
+
+  const systemPrompt = `你是资深短视频/萌宠短剧导演。请先用简洁 Markdown 给出分镜拆解思路，然后在回复末尾必须附带一个 \`\`\`json 代码块，格式严格如下：
+{
+  "shots": [
+    {
+      "title": "镜头标题",
+      "durationSec": 4,
+      "shotSize": "特写|近景|中景|全景|远景",
+      "cameraMove": "固定|缓推|拉远|跟拍|摇镜|环绕",
+      "dialogue": "台词或旁白",
+      "visualPrompt": "详细画面提示词"
+    }
+  ]
+}
+输出 3 个连贯镜头，画幅为 ${payload.aspectRatio}，角色一致性锚点：\n${anchorDesc}`;
+
+  const upstream = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    signal,
+    body: JSON.stringify({
+      model,
+      stream: true,
+      temperature: 0.7,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: payload.prompt.trim() },
+      ],
+    }),
+  });
+
+  if (!upstream.ok || !upstream.body) {
+    throw new Error(`上游大模型接口错误（HTTP ${upstream.status}）`);
+  }
+
+  controller.enqueue(
+    formatSSE({ type: "usage", estimatedCredits: 12, mode: "live" })
+  );
+
+  const reader = upstream.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let sseBuffer = "";
+  let fullContent = "";
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+
+      let sepIdx = sseBuffer.indexOf("\n\n");
+      while (sepIdx !== -1) {
+        const frame = sseBuffer.slice(0, sepIdx);
+        sseBuffer = sseBuffer.slice(sepIdx + 2);
+
+        for (const line of frame.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === "[DONE]") continue;
+          try {
+            const json = JSON.parse(dataStr) as {
+              choices?: Array<{
+                delta?: {
+                  content?: string;
+                  reasoning_content?: string;
+                };
+              }>;
+            };
+            const delta = json.choices?.[0]?.delta;
+            if (delta?.reasoning_content) {
+              controller.enqueue(
+                formatSSE({
+                  type: "thinking",
+                  delta: delta.reasoning_content,
+                })
+              );
+            }
+            if (delta?.content) {
+              fullContent += delta.content;
+              controller.enqueue(
+                formatSSE({ type: "text", delta: delta.content })
+              );
+            }
+          } catch {
+            // 忽略单帧解析异常，保持流式不中断
+          }
+        }
+        sepIdx = sseBuffer.indexOf("\n\n");
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  // 解析模型返回的结构化分镜 JSON，并推送给前端画布实时渲染
+  const parsedShots = extractShotsFromMarkdown(fullContent, payload);
+  const shotsToEmit =
+    parsedShots.length > 0 ? parsedShots : buildMockShots(payload);
+  for (const shot of shotsToEmit) {
+    controller.enqueue(formatSSE({ type: "shot", shot }));
+  }
+
+  controller.enqueue(formatSSE({ type: "done" }));
+}
+
 export async function POST(req: Request) {
   let payload: StreamGenerationPayload;
   try {
@@ -91,7 +262,7 @@ export async function POST(req: Request) {
     return Response.json({ error: "请输入剧情或分镜创意" }, { status: 400 });
   }
 
-  const hasLiveKey = Boolean(process.env.LLM_API_KEY);
+  const hasLiveKey = Boolean(process.env.LLM_API_KEY?.trim());
   const shots = buildMockShots(payload);
   const charSummary =
     payload.characters.length > 0
@@ -119,15 +290,21 @@ export async function POST(req: Request) {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
+        // 优先走真实大模型流式代理；未配置 LLM_API_KEY 时自动降级为零 Key 高保真 Mock 流
+        if (hasLiveKey) {
+          await streamFromLiveLLM(controller, payload, req.signal);
+          controller.close();
+          return;
+        }
+
         controller.enqueue(
           formatSSE({
             type: "usage",
             estimatedCredits: 12,
-            mode: hasLiveKey ? "live" : "mock",
+            mode: "mock",
           })
         );
 
-        // 1. 流式推送思考过程
         for (const step of thinkingSteps) {
           for (let i = 0; i < step.length; i += 6) {
             await sleep(28, req.signal);
@@ -137,7 +314,6 @@ export async function POST(req: Request) {
           }
         }
 
-        // 2. 流式推送结构化 Markdown 解析与 JSON 代码块
         for (const chunk of markdownChunks) {
           for (let i = 0; i < chunk.length; i += 10) {
             await sleep(24, req.signal);
@@ -147,7 +323,6 @@ export async function POST(req: Request) {
           }
         }
 
-        // 3. 逐个推送分镜实体事件，让画布实时增量长出卡片
         for (const shot of shots) {
           await sleep(260, req.signal);
           controller.enqueue(formatSSE({ type: "shot", shot }));

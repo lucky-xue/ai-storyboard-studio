@@ -35,6 +35,21 @@ describe("createSSEParser", () => {
     expect(onParseError).toHaveBeenCalledTimes(1);
     expect(events).toEqual([{ type: "text", delta: "恢复正常" }]);
   });
+
+  it("handles CRLF (\\r\\n) split across two consecutive chunks without falsely splitting a frame", () => {
+    const events: SSEEvent[] = [];
+    const parser = createSSEParser({
+      onEvent: (evt) => events.push(evt),
+    });
+
+    parser.feed("event: text\r");
+    parser.feed('\ndata: {"type":"text","delta":"跨包CRLF正常"}\r');
+    parser.feed("\n\r");
+    parser.feed("\n");
+    parser.flush();
+
+    expect(events).toEqual([{ type: "text", delta: "跨包CRLF正常" }]);
+  });
 });
 
 describe("consumeSSEStream", () => {

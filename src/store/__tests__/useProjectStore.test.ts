@@ -47,6 +47,22 @@ describe("useProjectStore", () => {
     );
   });
 
+  it("does not revert shot A back to generating when undoing an edit made to shot B during generation", () => {
+    const [shotA, shotB] = useProjectStore.getState().present.shots;
+    useProjectStore.getState().setShotTaskStatus(shotA!.id, "generating");
+
+    // 镜头 A 正在生成期间，修改镜头 B 标题触发快照
+    useProjectStore.getState().updateShot(shotB!.id, { title: "修改后的B" });
+    // 镜头 A 生成完成
+    useProjectStore.getState().setShotTaskStatus(shotA!.id, "succeeded");
+
+    // 撤销镜头 B 的标题修改：镜头 B 应恢复，镜头 A 绝不能回滚成 generating
+    useProjectStore.getState().undo();
+    const afterUndo = useProjectStore.getState().present.shots;
+    expect(afterUndo[1]?.title).toBe(shotB!.title);
+    expect(afterUndo[0]?.taskStatus).toBe("succeeded");
+  });
+
   it("injects bound character consistency anchors into composed prompts", () => {
     const shotId = useProjectStore.getState().present.shots[0]!.id;
     const composed = useProjectStore.getState().composeShotPrompt(shotId);

@@ -20,6 +20,7 @@ export interface SSEParserCallbacks {
  */
 export function createSSEParser(callbacks: SSEParserCallbacks) {
   let buffer = "";
+  let pendingCR = false;
 
   const dispatchFrame = (rawFrame: string) => {
     const trimmed = rawFrame.trim();
@@ -100,8 +101,20 @@ export function createSSEParser(callbacks: SSEParserCallbacks) {
 
   return {
     feed(chunkText: string) {
-      // 统一行尾，防止 \r\n 被截断在两个 chunk 之间残留
-      buffer += chunkText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      if (!chunkText) return;
+      // 正确处理跨 chunk 被劈开的 \r\n：上一包以 \r 结尾且本包以 \n 开头时，合并为单个 \n
+      let normalized = chunkText;
+      if (pendingCR) {
+        if (normalized.startsWith("\n")) {
+          normalized = normalized.slice(1);
+        }
+        pendingCR = false;
+      }
+      if (normalized.endsWith("\r")) {
+        pendingCR = true;
+        normalized = normalized.slice(0, -1) + "\n";
+      }
+      buffer += normalized.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
       let separatorIndex = buffer.indexOf("\n\n");
       while (separatorIndex !== -1) {
@@ -112,6 +125,7 @@ export function createSSEParser(callbacks: SSEParserCallbacks) {
       }
     },
     flush() {
+      pendingCR = false;
       if (buffer.trim().length > 0) {
         dispatchFrame(buffer);
         buffer = "";

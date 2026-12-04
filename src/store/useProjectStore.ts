@@ -18,6 +18,18 @@ function cloneSnapshot(snapshot: ProjectSnapshot): ProjectSnapshot {
   return structuredClone(snapshot);
 }
 
+/** 存入历史栈前剥离瞬态异步状态，避免撤销其他镜头编辑时把已完成镜头回滚回 generating */
+function cloneForHistory(snapshot: ProjectSnapshot): ProjectSnapshot {
+  const copy = structuredClone(snapshot);
+  for (const shot of copy.shots) {
+    if (shot.taskStatus === "queued" || shot.taskStatus === "generating") {
+      shot.taskStatus = shot.versions.length > 0 ? "succeeded" : "idle";
+      shot.errorMessage = undefined;
+    }
+  }
+  return copy;
+}
+
 /** 持久化前过滤掉临时 blob: URL，避免刷新后产生失效媒体句柄 */
 function sanitizeForStorage(snapshot: ProjectSnapshot): ProjectSnapshot {
   const copy = cloneSnapshot(snapshot);
@@ -141,7 +153,7 @@ function pushUndoable(
   state: ProjectStoreState,
   updater: (draft: ProjectSnapshot) => void
 ): Pick<ProjectStoreState, "present" | "past" | "future"> {
-  const previous = cloneSnapshot(state.present);
+  const previous = cloneForHistory(state.present);
   const next = cloneSnapshot(state.present);
   updater(next);
   saveToLocalStorage(next);
@@ -195,18 +207,30 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       if (state.past.length === 0) return state;
       const previous = state.past[state.past.length - 1]!;
       const nextPast = state.past.slice(0, -1);
-      const nextFuture = [cloneSnapshot(state.present), ...state.future].slice(
+      const nextFuture = [cloneForHistory(state.present), ...state.future].slice(
         0,
         MAX_HISTORY
       );
-      const nextSelected = previous.shots.some(
+      // 保留当前仍在运行的瞬态任务状态，不被历史快照覆盖
+      const liveRuntimeMap = new Map(
+        state.present.shots.map((s) => [s.id, { taskStatus: s.taskStatus, errorMessage: s.errorMessage }])
+      );
+      const restored = cloneForHistory(previous);
+      for (const shot of restored.shots) {
+        const live = liveRuntimeMap.get(shot.id);
+        if (live && (live.taskStatus === "queued" || live.taskStatus === "generating")) {
+          shot.taskStatus = live.taskStatus;
+          shot.errorMessage = live.errorMessage;
+        }
+      }
+      const nextSelected = restored.shots.some(
         (s) => s.id === state.selectedShotId
       )
         ? state.selectedShotId
-        : previous.shots[0]?.id ?? null;
+        : restored.shots[0]?.id ?? null;
 
       return {
-        present: cloneSnapshot(previous),
+        present: restored,
         past: nextPast,
         future: nextFuture,
         selectedShotId: nextSelected,
@@ -218,15 +242,16 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       if (state.future.length === 0) return state;
       const next = state.future[0]!;
       const nextFuture = state.future.slice(1);
-      const nextPast = [...state.past, cloneSnapshot(state.present)].slice(
+      const nextPast = [...state.past, cloneForHistory(state.present)].slice(
         -MAX_HISTORY
       );
-      const nextSelected = next.shots.some((s) => s.id === state.selectedShotId)
+      const restored = cloneForHistory(next);
+      const nextSelected = restored.shots.some((s) => s.id === state.selectedShotId)
         ? state.selectedShotId
-        : next.shots[0]?.id ?? null;
+        : restored.shots[0]?.id ?? null;
 
       return {
-        present: cloneSnapshot(next),
+        present: restored,
         past: nextPast,
         future: nextFuture,
         selectedShotId: nextSelected,
